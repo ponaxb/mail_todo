@@ -72,6 +72,22 @@ def _outlook_todo_for_account_email(account_email: str) -> tuple[OutlookClient |
     return _outlook, _todo_client
 
 
+def _is_outlook_placeholder(val: str, *, allow_short_tenant: bool = False) -> bool:
+    """Treat empty or common placeholder values as 'not configured' so app can start without Outlook."""
+    if not val or not isinstance(val, str):
+        return True
+    v = val.strip().lower()
+    if v in ("x", "your-tenant-id", "your-client-id", "your-client-secret", "your-tenant-id-here"):
+        return True
+    # Valid short tenant values for Azure AD (multi-tenant / personal accounts)
+    if allow_short_tenant and v in ("common", "organizations", "consumers"):
+        return False
+    # Tenant IDs are usually GUIDs (36 chars); client_id/secret are long. Very short = likely placeholder.
+    if len(v) < 10:
+        return True
+    return False
+
+
 def _ensure_clients() -> None:
     global _config, _outlook, _ollama, _todo_client, _outlook_accounts, _anydo, _anydo_oauth
     if _config is not None:
@@ -82,44 +98,75 @@ def _ensure_clients() -> None:
     data_dir.mkdir(parents=True, exist_ok=True)
 
     outlook_cfg = _config.get("outlook", {})
-    agent_cfg = _config.get("agent", {})
-    accounts_cfg = agent_cfg.get("accounts")
-    if isinstance(accounts_cfg, list) and len(accounts_cfg) > 0:
-        # Multi-account: one Outlook + Todo client per account (same app credentials, different token file)
+    tenant_id = (outlook_cfg.get("tenant_id") or "").strip()
+    client_id = (outlook_cfg.get("client_id") or "").strip()
+    client_secret = (outlook_cfg.get("client_secret") or "").strip()
+    outlook_configured = not (
+        _is_outlook_placeholder(tenant_id, allow_short_tenant=True)
+        or _is_outlook_placeholder(client_id)
+        or _is_outlook_placeholder(client_secret)
+    )
+
+    if not outlook_configured:
+        _outlook = None
+        _todo_client = None
         _outlook_accounts = []
-        for i, acct in enumerate(accounts_cfg):
-            if isinstance(acct, dict):
-                name = (acct.get("name") or f"account_{i}").strip() or f"account_{i}"
-                token_file = acct.get("token_file") or f"outlook_tokens_{name}.json"
-            else:
-                name = str(acct).strip() or f"account_{i}"
-                token_file = f"outlook_tokens_{name}.json"
-            token_path = data_dir / token_file if not Path(token_file).is_absolute() else Path(token_file)
-            outlook = OutlookClient(
-                tenant_id=outlook_cfg.get("tenant_id", ""),
-                client_id=outlook_cfg.get("client_id", ""),
-                client_secret=outlook_cfg.get("client_secret", ""),
+        t_set = bool((outlook_cfg.get("tenant_id") or "").strip())
+        c_set = bool((outlook_cfg.get("client_id") or "").strip())
+        s_set = bool((outlook_cfg.get("client_secret") or "").strip())
+        t_ph = _is_outlook_placeholder(tenant_id, allow_short_tenant=True)
+        c_ph = _is_outlook_placeholder(client_id)
+        s_ph = _is_outlook_placeholder(client_secret)
+        logger.info(
+            "Outlook not configured (missing or placeholder credentials). "
+            "Set MICROSOFT_TENANT_ID, MICROSOFT_CLIENT_ID, MICROSOFT_CLIENT_SECRET to enable. "
+            "Current: tenant_id=%s%s, client_id=%s%s, client_secret=%s%s",
+            "set" if t_set else "missing",
+            "(placeholder)" if t_set and t_ph else "",
+            "set" if c_set else "missing",
+            "(placeholder)" if c_set and c_ph else "",
+            "set" if s_set else "missing",
+            "(placeholder)" if s_set and s_ph else "",
+        )
+    else:
+        agent_cfg = _config.get("agent", {})
+        accounts_cfg = agent_cfg.get("accounts")
+        if isinstance(accounts_cfg, list) and len(accounts_cfg) > 0:
+            # Multi-account: one Outlook + Todo client per account (same app credentials, different token file)
+            _outlook_accounts = []
+            for i, acct in enumerate(accounts_cfg):
+                if isinstance(acct, dict):
+                    name = (acct.get("name") or f"account_{i}").strip() or f"account_{i}"
+                    token_file = acct.get("token_file") or f"outlook_tokens_{name}.json"
+                else:
+                    name = str(acct).strip() or f"account_{i}"
+                    token_file = f"outlook_tokens_{name}.json"
+                token_path = data_dir / token_file if not Path(token_file).is_absolute() else Path(token_file)
+                outlook = OutlookClient(
+                    tenant_id=tenant_id,
+                    client_id=client_id,
+                    client_secret=client_secret,
+                    redirect_uri=outlook_cfg.get("redirect_uri", ""),
+                    scopes=outlook_cfg.get("scopes"),
+                    token_cache_path=token_path,
+                )
+                todo_client = MicrosoftTodoClient(outlook, list_name=agent_cfg.get("todo_list_name", ""))
+                _outlook_accounts.append({"name": name, "outlook": outlook, "todo_client": todo_client})
+            _outlook = _outlook_accounts[0]["outlook"]
+            _todo_client = _outlook_accounts[0]["todo_client"]
+        else:
+            # Single-account (backward compatible)
+            token_cache = data_dir / "outlook_tokens.json"
+            _outlook = OutlookClient(
+                tenant_id=tenant_id,
+                client_id=client_id,
+                client_secret=client_secret,
                 redirect_uri=outlook_cfg.get("redirect_uri", ""),
                 scopes=outlook_cfg.get("scopes"),
-                token_cache_path=token_path,
+                token_cache_path=token_cache,
             )
-            todo_client = MicrosoftTodoClient(outlook, list_name=agent_cfg.get("todo_list_name", ""))
-            _outlook_accounts.append({"name": name, "outlook": outlook, "todo_client": todo_client})
-        _outlook = _outlook_accounts[0]["outlook"]
-        _todo_client = _outlook_accounts[0]["todo_client"]
-    else:
-        # Single-account (backward compatible)
-        token_cache = data_dir / "outlook_tokens.json"
-        _outlook = OutlookClient(
-            tenant_id=outlook_cfg.get("tenant_id", ""),
-            client_id=outlook_cfg.get("client_id", ""),
-            client_secret=outlook_cfg.get("client_secret", ""),
-            redirect_uri=outlook_cfg.get("redirect_uri", ""),
-            scopes=outlook_cfg.get("scopes"),
-            token_cache_path=token_cache,
-        )
-        _todo_client = MicrosoftTodoClient(_outlook, list_name=agent_cfg.get("todo_list_name", ""))
-        _outlook_accounts = [{"name": "default", "outlook": _outlook, "todo_client": _todo_client}]
+            _todo_client = MicrosoftTodoClient(_outlook, list_name=agent_cfg.get("todo_list_name", ""))
+            _outlook_accounts = [{"name": "default", "outlook": _outlook, "todo_client": _todo_client}]
 
     ollama_cfg = _config.get("ollama", {})
     _ollama = OllamaClient(
@@ -250,6 +297,28 @@ async def test_ollama(request: Request) -> dict:
         return {"error": str(e), "triage": None, "reply_and_tasks": None}
 
 
+def _outlook_env_check() -> dict:
+    """Return whether MICROSOFT_* env vars are set (no values). Use to debug 'Outlook not configured'."""
+    t = (os.environ.get("MICROSOFT_TENANT_ID") or "").strip()
+    c = (os.environ.get("MICROSOFT_CLIENT_ID") or "").strip()
+    s = (os.environ.get("MICROSOFT_CLIENT_SECRET") or "").strip()
+    return {
+        "MICROSOFT_TENANT_ID_set": bool(t),
+        "MICROSOFT_CLIENT_ID_set": bool(c),
+        "MICROSOFT_CLIENT_SECRET_set": bool(s),
+        "hint_docker": "If using Docker, run with: docker run --env-file .env ... or use docker-compose (loads .env from project root).",
+    }
+
+
+@app.get("/auth/env-check")
+def auth_env_check() -> dict:
+    """
+    Check if MICROSOFT_* env vars reach the app (no secrets returned).
+    Use this to debug 'Outlook not configured' when you have set .env or env vars.
+    """
+    return _outlook_env_check()
+
+
 @app.get("/auth/status")
 def auth_status(test: bool = False) -> dict:
     """
@@ -257,6 +326,10 @@ def auth_status(test: bool = False) -> dict:
     Use ?test=1 to validate the token against Graph (adds token_valid and token_error).
     """
     _ensure_clients()
+    if not _outlook:
+        out = {"error": "Outlook not configured", "message": "Set MICROSOFT_TENANT_ID, MICROSOFT_CLIENT_ID, MICROSOFT_CLIENT_SECRET."}
+        out.update(_outlook_env_check())
+        return out
     out = dict(_outlook.get_auth_diagnostics())
     if test:
         valid, err = _outlook.test_token()
@@ -269,6 +342,8 @@ def auth_status(test: bool = False) -> dict:
 def _list_mail_folders() -> dict:
     """List Outlook mail folder display names and ids."""
     _ensure_clients()
+    if not _outlook:
+        return {"error": "Outlook not configured", "folders": []}
     try:
         folders = _outlook.list_folders()
         return {
@@ -290,6 +365,8 @@ def list_mail_folders() -> dict:
 def auth_url(account: str | None = None) -> dict:
     """Return OAuth URL to authorize Outlook. Use ?account=name for multi-account. User visits URL, then /auth/callback?code=...&state=..."""
     _ensure_clients()
+    if not _outlook_accounts:
+        return {"error": "Outlook not configured", "message": "Set MICROSOFT_TENANT_ID, MICROSOFT_CLIENT_ID, MICROSOFT_CLIENT_SECRET."}
     if len(_outlook_accounts) > 1:
         if not account:
             names = [a["name"] for a in _outlook_accounts]
@@ -315,6 +392,8 @@ def auth_accounts_status(test: bool = False) -> dict:
     Use ?test=1 to validate each token against Graph (GET /me); adds token_valid and token_error per account.
     """
     _ensure_clients()
+    if not _outlook_accounts:
+        return {"accounts": [], "message": "Outlook not configured."}
     out = []
     for a in _outlook_accounts:
         diag = a["outlook"].get_auth_diagnostics()
@@ -341,6 +420,8 @@ async def auth_callback(request: Request) -> dict:
     if not code:
         return {"error": "Missing code. Use ?code=... from redirect (and state=account name if multi-account)."}
     _ensure_clients()
+    if not _outlook_accounts:
+        return {"error": "Outlook not configured", "accounts": []}
     entry = next((a for a in _outlook_accounts if a["name"] == state), None)
     if not entry:
         return {"error": f"Unknown account state: {state}", "accounts": [a["name"] for a in _outlook_accounts]}
@@ -411,6 +492,8 @@ def accept_email_response(response_id: int) -> dict:
     if not row:
         return {"error": "Response not found"}
     outlook, todo_client = _outlook_todo_for_account_email(row.get("account_email") or "")
+    if not outlook or not todo_client:
+        return {"error": "Outlook not configured", "message": "Set MICROSOFT_* env and complete /auth."}
     result = accept_response(outlook, todo_client, _db_path(), response_id, timezone=_timezone())
     return result
 
@@ -502,6 +585,8 @@ def api_run_digest() -> dict:
     _ensure_clients()
     if _ollama is None:
         return {"error": "Ollama client not initialized"}
+    if not _outlook_accounts:
+        return {"error": "Outlook not configured", "message": "Set MICROSOFT_* env and complete /auth."}
     summary_time = datetime.utcnow().strftime("%Y-%m-%d %H:%M") + " (manual)"
     try:
         if len(_outlook_accounts) > 1:
@@ -576,6 +661,8 @@ def api_create_draft(response_id: int) -> dict:
     if not row:
         return {"error": "Response not found"}
     outlook, _ = _outlook_todo_for_account_email(row.get("account_email") or "")
+    if not outlook:
+        return {"error": "Outlook not configured", "message": "Set MICROSOFT_* env and complete /auth."}
     return create_draft_only(outlook, _db_path(), response_id)
 
 
@@ -607,6 +694,8 @@ def api_create_task(task_id: int) -> dict:
     if not row:
         return {"error": "Task not found"}
     _, todo_client = _outlook_todo_for_account_email(row.get("account_email") or "")
+    if not todo_client:
+        return {"error": "Outlook not configured", "message": "Set MICROSOFT_* env and complete /auth."}
     return create_task_only(todo_client, _db_path(), task_id, timezone=_timezone())
 
 

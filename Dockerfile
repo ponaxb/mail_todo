@@ -14,6 +14,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 # Copy application
 COPY src/ ./src/
 COPY config/ ./config/
+COPY static/ ./static/
 
 # Data and logs (mounted at runtime)
 RUN mkdir -p /app/data /app/logs
