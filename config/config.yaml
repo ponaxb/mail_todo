@@ -1,0 +1,95 @@
+# Email Agent - User-editable configuration
+# Replace placeholders with your values or use environment variables (see .env.example)
+
+outlook:
+  tenant_id: "${MICROSOFT_TENANT_ID}"
+  client_id: "${MICROSOFT_CLIENT_ID}"
+  client_secret: "${MICROSOFT_CLIENT_SECRET}"
+  redirect_uri: "http://localhost:8000/auth/callback"
+  scopes:
+    - "https://graph.microsoft.com/Mail.Read"
+    - "https://graph.microsoft.com/Mail.ReadWrite"
+    - "https://graph.microsoft.com/Mail.Send"
+    - "https://graph.microsoft.com/User.Read"
+    - "https://graph.microsoft.com/Tasks.ReadWrite"
+    # offline_access is reserved in MSAL Python; do not add it to scopes
+
+ollama:
+  provider: "ollama"
+  # For local Ollama: http://host.docker.internal:11434 or http://ollama:11434
+  api_url: "${OLLAMA_API_URL:-http://host.docker.internal:11434}"
+  api_key: "${OLLAMA_API_KEY:-}"
+  model: "gpt-oss:120b-cloud"
+  # Optional: different model per call. If unset, uses model above.
+  triage_model: "gpt-oss:20b-cloud"           # lighter model for evaluation
+  reply_model: "gpt-oss:120b-cloud"     # full model for proposals
+  # digest_model: ""   # digest summary (10:00 / 15:00)
+  temperature: 0.7
+  # Thinking/reasoning effort for compatible models: "low", "medium", "high", or false to disable
+  think: "low"
+
+agent:
+  poll_interval_seconds: 30
+  timezone: "Europe/Paris"
+  # When to send summary emails: list of times (HH:MM) in agent.timezone.
+  summary_times: ["10:00", "15:00", "19:00 "]
+  # Optional: only send on these days. Omit or use "all" for every day.
+  # Use "weekdays" (Mon–Fri), "weekends" (Sat–Sun), or a list: ["mon","tue",...,"sun"] or [0,1,...,6] (0=Monday).
+  summary_days: ""   # e.g. "weekdays" or ["mon","tue","wed","thu","fri"]
+  # Multi-account: one worker polls all listed accounts (same Azure app, separate token per account).
+  # Uncomment and edit to use 3 accounts; then visit /auth?account=personal, /auth?account=work, /auth?account=business and sign in once per account.
+  accounts:
+     - name: beatlab
+       token_file: "outlook_tokens_beatlab.json"
+     - name: personal
+       token_file: "outlook_tokens_personal.json"
+#     - name: medqtech
+#       token_file: "outlook_tokens_medqtech.json"
+  # Max messages to fetch per poll (Graph API allows up to 1000)
+  messages_per_poll: 200
+  # Max new rows in email_responses per poll (fetch_only, error, or processed). 0 = no limit. Skipped emails (skipped_emails) don't count.
+  max_process_per_poll: 5
+  # Max messages to consider (triage) per poll; avoids triaging the whole backlog. If unset, defaults to max_process_per_poll * 10 when limit is on.
+  max_consider_per_poll: 10
+  # Seconds to wait between each Ollama API call (triage, reply_and_tasks). 0 = no delay.
+  ollama_delay_seconds: 10
+  # Use Outlook's "Prioriterad" / Focused Inbox (inferenceClassification=focused). If false, all messages from prioritized_folder (e.g. Inkorg) are fetched.
+  use_focused_inbox: true
+  # If use_focused_inbox is false, use this folder by name (e.g. "Inkorg", "Prioritized")
+  prioritized_folder: "Inkorg"
+  # Only fetch messages received on or after this date (YYYY-MM-DD). Leave empty for no limit.
+  earliest_date: "2026-02-01"
+  # If true: only fetch messages and write to DB (no body fetch, no LLM triage/reply/tasks). Digest summaries (10:00/15:00) still use Ollama unless disabled.
+  fetch_only: false
+  # Deprecated: no longer used; DB (email_responses + skipped_emails) is the source of truth for already-processed message IDs.
+  # processed_emails_file: "processed_emails.json"
+  summary_recipient: "${OUTLOOK_USER_EMAIL}"
+  # Link shown at top right of digest email (e.g. https://your-agent.example.com). If unset, uses base of outlook.redirect_uri.
+  web_url: "http://localhost:8000/"
+  # Email sent after each processed email (success or error)
+  notification_email: "pontus.axblom@gmail.com"
+  # Set to false to stop receiving an email for every failed triage/processing
+  notification_on_error: false
+  # Set to false to stop receiving an email for every successfully processed email (only digest at summary_times)
+  notification_on_success: false
+  # Skip processing emails sent by this agent (digest and notifications). Prevents the agent from triaging its own summary.
+  skip_own_emails: true
+  # SQLite path for audit log (account, message_id, draft_id, task_ids, errors)
+  db_path: "data/email_agent.db"
+  # Microsoft To Do: list display name to create tasks in (default list if empty)
+  todo_list_name: ""
+
+masking:
+  mask_names: true
+  mask_emails: true
+  mask_phone: true
+  custom_patterns: []
+  # Example custom pattern:
+  # - pattern: "MDR-\\d{5}"
+  #   replacement: "[REGULATORY_ID]"
+
+logging:
+  level: "INFO"
+  file: "logs/email_agent.log"
+  rotation: "1 day"
+  retention: "7 days"

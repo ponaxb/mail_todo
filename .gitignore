@@ -1,0 +1,41 @@
+# Environment and secrets
+.env
+*.env.local
+config/*.secret.yaml
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+.venv/
+venv/
+ENV/
+
+# Logs and data
+logs/*.log
+logs/*.json
+!logs/.gitkeep
+*.json
+!config/*.json
+data/
+processed_emails.json
+*tokens*.json
+*token_cache*
+
+# IDE and OS
+.idea/
+.vscode/
+*.swp
+.DS_Store
+Thumbs.db
+
+# Docker
+.docker/
+
+# Testing
+.pytest_cache/
+.coverage
+htmlcov/
+.tox/

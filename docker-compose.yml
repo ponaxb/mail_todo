@@ -1,0 +1,35 @@
+version: '3.8'
+
+services:
+  email-agent:
+    build: .
+    container_name: email-agent
+    restart: unless-stopped
+    volumes:
+      - ./config:/app/config
+      - ./logs:/app/logs
+      - email-agent-data:/app/data
+    environment:
+      - OLLAMA_API_KEY=${OLLAMA_API_KEY:-}
+      - OLLAMA_API_URL=${OLLAMA_API_URL:-http://host.docker.internal:11434}
+      - ANYDO_API_KEY=${ANYDO_API_KEY:-}
+      - ANYDO_CLIENT_ID=${ANYDO_CLIENT_ID:-}
+      - ANYDO_CLIENT_SECRET=${ANYDO_CLIENT_SECRET:-}
+      - MICROSOFT_TENANT_ID=${MICROSOFT_TENANT_ID}
+      - MICROSOFT_CLIENT_ID=${MICROSOFT_CLIENT_ID}
+      - MICROSOFT_CLIENT_SECRET=${MICROSOFT_CLIENT_SECRET}
+      - OUTLOOK_USER_EMAIL=${OUTLOOK_USER_EMAIL:-}
+    ports:
+      - "8000:8000"
+    networks:
+      - email-agent-network
+    # Optional: use if Ollama runs in another container on same host
+    # extra_hosts:
+    #   - "host.docker.internal:host-gateway"
+
+volumes:
+  email-agent-data:
+
+networks:
+  email-agent-network:
+    driver: bridge

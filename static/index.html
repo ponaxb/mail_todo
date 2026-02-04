@@ -1,0 +1,452 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Email Agent – Pending</title>
+  <style>
+    :root {
+      --bg: #0f1419;
+      --panel: #1a2332;
+      --border: #2d3a4f;
+      --text: #e6edf3;
+      --muted: #8b949e;
+      --accent: #58a6ff;
+      --danger: #f85149;
+      --success: #3fb950;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: ui-sans-serif, system-ui, -apple-system, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+    }
+    h1 {
+      font-size: 1.25rem;
+      font-weight: 600;
+      padding: 1rem 1.5rem;
+      border-bottom: 1px solid var(--border);
+      margin: 0;
+    }
+    .container {
+      padding: 1rem;
+      max-width: 100%;
+    }
+    .stats {
+      display: flex;
+      gap: 1.5rem;
+      padding: 0.75rem 0 1rem;
+      font-size: 0.9rem;
+      color: var(--muted);
+    }
+    .stats span { font-weight: 500; color: var(--text); }
+    .table-caption { font-size: 0.85rem; color: var(--muted); margin: 0 0 0.5rem; }
+    .table-header {
+      display: grid;
+      grid-template-columns: 1fr 1fr 1fr;
+      gap: 0;
+      border-bottom: 2px solid var(--border);
+      padding: 0.75rem 1rem;
+      font-weight: 600;
+      font-size: 0.875rem;
+      color: var(--muted);
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+    }
+    .rows {
+      display: flex;
+      flex-direction: column;
+    }
+    .row {
+      display: grid;
+      grid-template-columns: 1fr 1fr 1fr;
+      gap: 0;
+      border-bottom: 1px solid var(--border);
+      align-items: start;
+      min-height: 4rem;
+    }
+    .row:hover { background: rgba(255,255,255,0.02); }
+    .cell {
+      padding: 1rem;
+      border-right: 1px solid var(--border);
+      overflow: auto;
+    }
+    .cell:last-child { border-right: none; }
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 1rem;
+    }
+    .email-meta { font-size: 0.8rem; color: var(--muted); margin-bottom: 0.35rem; }
+    .email-from { font-size: 0.85rem; margin-bottom: 0.35rem; }
+    .email-subject { font-weight: 600; }
+    .proposed-body { white-space: pre-wrap; word-break: break-word; font-size: 0.9rem; line-height: 1.5; margin-bottom: 0.75rem; }
+    .task-row {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 0.75rem 1rem;
+      margin-bottom: 0.75rem;
+    }
+    .task-row:last-child { margin-bottom: 0; }
+    .task-title { font-weight: 500; margin-bottom: 0.5rem; }
+    .task-date-time { display: flex; flex-direction: column; gap: 0.35rem; margin-bottom: 0.5rem; }
+    .task-date-time-row { display: flex; align-items: center; gap: 0.5rem; }
+    .task-date-time-label { font-size: 0.75rem; color: var(--muted); min-width: 3.5rem; }
+    .task-date-time input { padding: 0.25rem 0.5rem; border-radius: 4px; border: 1px solid var(--border); background: var(--bg); color: var(--text); font-size: 0.85rem; }
+    .task-actions { display: flex; gap: 0.5rem; margin-top: 0.5rem; }
+    .task-created { display: flex; align-items: center; gap: 0.35rem; margin-top: 0.5rem; font-size: 0.85rem; color: var(--success); }
+    .task-created .check { font-weight: bold; }
+    .btn {
+      padding: 0.35rem 0.75rem;
+      border-radius: 6px;
+      border: none;
+      font-size: 0.8rem;
+      font-weight: 500;
+      cursor: pointer;
+    }
+    .btn-primary { background: var(--accent); color: #fff; }
+    .btn-primary:hover { filter: brightness(1.1); }
+    .btn-danger { background: var(--danger); color: #fff; }
+    .btn-danger:hover { filter: brightness(1.1); }
+    .answer-actions { display: flex; gap: 0.5rem; margin-top: 0.5rem; }
+    .loading, .error { padding: 1rem; color: var(--muted); }
+    .error { color: var(--danger); }
+    .empty { padding: 1rem; color: var(--muted); font-style: italic; }
+    .row-group { margin-bottom: 1.5rem; }
+    .row-group:last-child { margin-bottom: 0; }
+  </style>
+</head>
+<body>
+  <h1>Email Agent – Pending</h1>
+  <div class="container">
+    <div class="stats" id="stats">
+      <span>Mails processed: <span id="stat-processed">—</span></span>
+      <span>Mails skipped: <span id="stat-skipped">—</span></span>
+    </div>
+    <div class="stats" style="margin-bottom:0.5rem;">
+      <span>Outlook: </span>
+      <button type="button" class="btn btn-primary" id="check-tokens" style="padding:0.25rem 0.5rem;font-size:0.8rem;">Check token status</button>
+      <span id="token-status" style="margin-left:0.5rem;color:var(--muted);"></span>
+    </div>
+    <p class="table-caption">All emails and tasks not yet handled (pending your action). One section per account.</p>
+    <div id="rows"></div>
+  </div>
+  <script>
+    const API = '/api';
+    let pending = [];
+
+    function formatDate(iso) {
+      if (!iso) return '—';
+      try {
+        const d = new Date(iso);
+        return d.toLocaleString(undefined, { dateStyle: 'short', timeStyle: 'short' });
+      } catch (_) { return iso; }
+    }
+
+    function tomorrowISO() {
+      const d = new Date();
+      d.setDate(d.getDate() + 1);
+      return d.toISOString().slice(0, 10);
+    }
+
+    /** Normalize to YYYY-MM-DD (first 10 chars if longer). */
+    function formatDateValue(val) {
+      if (!val) return tomorrowISO();
+      const s = String(val).trim().slice(0, 10);
+      return /^\d{4}-\d{2}-\d{2}$/.test(s) ? s : tomorrowISO();
+    }
+
+    /** Normalize to 24h HH:MM (e.g. 09:00, 14:30). */
+    function formatTimeValue24(val) {
+      const s = (val || '09:00').toString().trim();
+      const match = s.match(/^(\d{1,2})(?::(\d{2}))?(?::(\d{2}))?/);
+      if (!match) return '09:00';
+      const h = Math.min(23, Math.max(0, parseInt(match[1], 10)));
+      const m = match[2] != null ? Math.min(59, Math.max(0, parseInt(match[2], 10))) : 0;
+      return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+    }
+
+    function renderItemRow(item) {
+        const received = formatDate(item.received_at);
+
+        const rowEl = document.createElement('div');
+        rowEl.className = 'row';
+
+        const emailCell = document.createElement('div');
+        emailCell.className = 'cell';
+        emailCell.innerHTML = `
+          <div class="card">
+            <div class="email-meta">Received: ${received}</div>
+            <div class="email-from">From: ${escapeHtml(item.sender || '')}</div>
+            <div class="email-subject">${escapeHtml(item.subject || '(No subject)')}</div>
+          </div>
+        `;
+
+        const answerCell = document.createElement('div');
+        answerCell.className = 'cell';
+        answerCell.innerHTML = `
+          <div class="card">
+            <div class="proposed-body">${escapeHtml(item.proposed_body || '(No proposed body)')}</div>
+            <div class="answer-actions">
+              <button class="btn btn-primary" data-response-id="${item.id}" data-action="draft">Create draft</button>
+              <button class="btn btn-primary" data-response-id="${item.id}" data-action="open-in-outlook" style="background:var(--border);color:var(--text);">Open in Outlook</button>
+              <button class="btn btn-danger" data-response-id="${item.id}" data-action="skip-response">Skip</button>
+            </div>
+          </div>
+        `;
+
+        const tasksCell = document.createElement('div');
+        tasksCell.className = 'cell';
+        if (!item.tasks || item.tasks.length === 0) {
+          tasksCell.innerHTML = '<div class="empty">No proposed tasks.</div>';
+        } else {
+          for (const task of item.tasks) {
+            const dueDate = formatDateValue(task.due_date);
+            const dueTime = formatTimeValue24(task.due_time);
+            const isCreated = (task.status || '').toLowerCase() === 'accepted';
+            const tr = document.createElement('div');
+            tr.className = 'task-row';
+            tr.innerHTML = `
+              <div class="task-title">${escapeHtml(task.task_title || '')}</div>
+              <div class="task-date-time">
+                <div class="task-date-time-row">
+                  <label class="task-date-time-label">Date</label>
+                  <input type="date" value="${dueDate}" data-task-id="${task.id}" data-field="date" ${isCreated ? 'readonly' : ''} />
+                </div>
+                <div class="task-date-time-row">
+                  <label class="task-date-time-label">Time</label>
+                  <input type="time" value="${dueTime}" data-task-id="${task.id}" data-field="time" step="60" ${isCreated ? 'readonly' : ''} />
+                </div>
+              </div>
+              ${isCreated
+                ? '<div class="task-created"><span class="check">✓</span> Task created</div>'
+                : `<div class="task-actions">
+                    <button class="btn btn-primary" data-task-id="${task.id}" data-action="create-task">Create task</button>
+                    <button class="btn btn-danger" data-task-id="${task.id}" data-action="delete-task">Delete</button>
+                  </div>`
+              }
+            `;
+            tasksCell.appendChild(tr);
+          }
+        }
+
+        rowEl.appendChild(emailCell);
+        rowEl.appendChild(answerCell);
+        rowEl.appendChild(tasksCell);
+        return rowEl;
+    }
+
+    async function loadPending() {
+      const rowsEl = document.getElementById('rows');
+      rowsEl.innerHTML = '<div class="loading">Loading…</div>';
+
+      let data;
+      try {
+        const res = await fetch(`${API}/pending`);
+        data = await res.json();
+        pending = data.items || [];
+        const stats = data.stats || {};
+        document.getElementById('stat-processed').textContent = stats.mails_processed ?? '—';
+        document.getElementById('stat-skipped').textContent = stats.mails_skipped ?? '—';
+      } catch (e) {
+        rowsEl.innerHTML = `<div class="error">Failed to load: ${e.message}</div>`;
+        return;
+      }
+
+      if (pending.length === 0) {
+        rowsEl.innerHTML = '<div class="empty">No pending items.</div>';
+        return;
+      }
+
+      rowsEl.innerHTML = '';
+
+      const accounts = data.accounts;
+      if (accounts && accounts.length > 0) {
+        for (const acc of accounts) {
+          const sectionEl = document.createElement('div');
+          sectionEl.className = 'row-group';
+          const label = acc.account_label || acc.account_email || 'Other';
+          sectionEl.innerHTML = `<h2 style="font-size:1.1rem;font-weight:600;margin:1rem 0 0.5rem;padding-bottom:0.35rem;border-bottom:1px solid var(--border);color:var(--muted);">${escapeHtml(label)}</h2>`;
+          const tableHeader = document.createElement('div');
+          tableHeader.className = 'table-header';
+          tableHeader.innerHTML = '<span>Original email</span><span>Proposed answer</span><span>Proposed task(s)</span>';
+          sectionEl.appendChild(tableHeader);
+          const rowsContainer = document.createElement('div');
+          rowsContainer.className = 'rows';
+          for (const item of acc.items || []) {
+            rowsContainer.appendChild(renderItemRow(item));
+          }
+          sectionEl.appendChild(rowsContainer);
+          rowsEl.appendChild(sectionEl);
+        }
+      } else {
+        const tableHeader = document.createElement('div');
+        tableHeader.className = 'table-header';
+        tableHeader.innerHTML = '<span>Original email</span><span>Proposed answer</span><span>Proposed task(s)</span>';
+        rowsEl.appendChild(tableHeader);
+        const rowsContainer = document.createElement('div');
+        rowsContainer.className = 'rows';
+        for (const item of pending) {
+          rowsContainer.appendChild(renderItemRow(item));
+        }
+        rowsEl.appendChild(rowsContainer);
+      }
+
+      bindEvents();
+    }
+
+    function escapeHtml(s) {
+      const div = document.createElement('div');
+      div.textContent = s;
+      return div.innerHTML;
+    }
+
+    function bindEvents() {
+      document.querySelectorAll('[data-action="draft"]').forEach(btn => {
+        btn.onclick = async () => {
+          const id = btn.getAttribute('data-response-id');
+          btn.disabled = true;
+          try {
+            const res = await fetch(`${API}/responses/${id}/draft`, { method: 'POST' });
+            const data = await res.json();
+            if (data.error) alert(data.error);
+            else {
+              btn.textContent = 'Draft created';
+              if (data.web_link) {
+                const isLikelyMobile = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent) || (navigator.maxTouchPoints && navigator.maxTouchPoints > 2);
+                if (isLikelyMobile && data.outlook_app_link) {
+                  const a = document.createElement('a');
+                  a.href = data.outlook_app_link;
+                  a.style.display = 'none';
+                  document.body.appendChild(a);
+                  a.click();
+                  document.body.removeChild(a);
+                  setTimeout(() => window.open(data.web_link, '_blank'), 1500);
+                } else {
+                  window.open(data.web_link, '_blank');
+                }
+              }
+              loadPending();
+            }
+          } catch (e) { alert(e.message); }
+          finally { btn.disabled = false; }
+        };
+      });
+
+      document.querySelectorAll('[data-action="open-in-outlook"]').forEach(btn => {
+        btn.onclick = async () => {
+          const id = btn.getAttribute('data-response-id');
+          btn.disabled = true;
+          try {
+            const res = await fetch(`${API}/responses/${id}/open-link`);
+            const data = await res.json();
+            if (data.error) alert(data.error);
+            else {
+              const webLink = data.draft_web_link || data.original_web_link;
+              if (webLink) window.open(webLink, '_blank');
+              else alert('No link available');
+            }
+          } catch (e) { alert(e.message); }
+          finally { btn.disabled = false; }
+        };
+      });
+
+      document.querySelectorAll('[data-action="skip-response"]').forEach(btn => {
+        btn.onclick = async () => {
+          if (!confirm('Skip this email? It won\'t be shown again and won\'t be re-processed.')) return;
+          const id = btn.getAttribute('data-response-id');
+          btn.disabled = true;
+          try {
+            const res = await fetch(`${API}/responses/${id}/skip`, { method: 'POST' });
+            const data = await res.json();
+            if (data.error) alert(data.error);
+            else loadPending();
+          } catch (e) { alert(e.message); }
+          finally { btn.disabled = false; }
+        };
+      });
+
+      document.querySelectorAll('[data-action="create-task"]').forEach(btn => {
+        btn.onclick = async () => {
+          const taskId = btn.getAttribute('data-task-id');
+          const row = btn.closest('.task-row');
+          const dateIn = row.querySelector('input[data-field="date"]');
+          const timeIn = row.querySelector('input[data-field="time"]');
+          const dueDate = dateIn?.value || tomorrowISO();
+          const dueTime = (timeIn?.value || '09:00').slice(0, 5);
+          btn.disabled = true;
+          try {
+            await fetch(`${API}/tasks/${taskId}?due_date=${encodeURIComponent(dueDate)}&due_time=${encodeURIComponent(dueTime)}`, { method: 'PATCH' });
+            const res = await fetch(`${API}/tasks/${taskId}/create`, { method: 'POST' });
+            const data = await res.json();
+            if (data.error) alert(data.error);
+            else loadPending();
+          } catch (e) { alert(e.message); }
+          finally { btn.disabled = false; }
+        };
+      });
+
+      document.querySelectorAll('[data-action="delete-task"]').forEach(btn => {
+        btn.onclick = async () => {
+          if (!confirm('Delete this proposed task?')) return;
+          const taskId = btn.getAttribute('data-task-id');
+          btn.disabled = true;
+          try {
+            await fetch(`${API}/tasks/${taskId}`, { method: 'DELETE' });
+            loadPending();
+          } catch (e) { alert(e.message); }
+          finally { btn.disabled = false; }
+        };
+      });
+
+      document.querySelectorAll('.task-row input[data-field="date"], .task-row input[data-field="time"]').forEach(inp => {
+        inp.addEventListener('change', async () => {
+          const taskId = inp.getAttribute('data-task-id');
+          const row = inp.closest('.task-row');
+          const dateIn = row.querySelector('input[data-field="date"]');
+          const timeIn = row.querySelector('input[data-field="time"]');
+          const dueDate = dateIn?.value;
+          const dueTime = (timeIn?.value || '09:00').slice(0, 5);
+          if (!taskId || !dueDate) return;
+          await fetch(`${API}/tasks/${taskId}?due_date=${encodeURIComponent(dueDate)}&due_time=${encodeURIComponent(dueTime)}`, { method: 'PATCH' });
+        });
+      });
+    }
+
+    async function checkTokenStatus() {
+      const el = document.getElementById('token-status');
+      const btn = document.getElementById('check-tokens');
+      el.textContent = 'Checking…';
+      btn.disabled = true;
+      try {
+        const res = await fetch('/auth/accounts?test=1');
+        const data = await res.json();
+        const accounts = data.accounts || [];
+        if (accounts.length === 0) {
+          const s = await fetch('/auth/status?test=1').then(r => r.json());
+          el.textContent = s.token_valid === true ? '✓ Token valid' : (s.token_error || '✗ No token or invalid');
+          el.style.color = s.token_valid ? 'var(--success)' : 'var(--danger)';
+        } else {
+          const parts = accounts.map(a => {
+            if (!a.has_token) return `${a.name}: no token`;
+            return a.token_valid === true ? `${a.name}: ✓` : `${a.name}: ✗ ${(a.token_error || '').slice(0, 40)}`;
+          });
+          el.textContent = parts.join('  ·  ');
+          el.style.color = accounts.every(a => !a.has_token || a.token_valid) ? 'var(--success)' : 'var(--danger)';
+        }
+      } catch (e) {
+        el.textContent = 'Error: ' + e.message;
+        el.style.color = 'var(--danger)';
+      }
+      btn.disabled = false;
+    }
+    document.getElementById('check-tokens').onclick = checkTokenStatus;
+
+    loadPending();
+  </script>
+</body>
+</html>
